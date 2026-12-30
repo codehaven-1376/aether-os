@@ -26,11 +26,14 @@ class RateLimitQueue(private val minIntervalMs: Long = 1000) {
         mutex.withLock {
             val retries = maxOf(0, maxRetries)
             var attempt = 0
-            while (true) {
+            var result: T? = null
+            var completed = false
+            while (!completed) {
                 waitForInterval()
                 lastStartNanos = System.nanoTime()
                 try {
-                    return@withLock block()
+                    result = block()
+                    completed = true
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
@@ -40,6 +43,8 @@ class RateLimitQueue(private val minIntervalMs: Long = 1000) {
                     attempt++
                 }
             }
+            @Suppress("UNCHECKED_CAST")
+            result as T
         }
 
     private suspend fun waitForInterval() {

@@ -11,6 +11,7 @@ import android.content.pm.ServiceInfo
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.PixelFormat
 import android.graphics.Rect
 import android.graphics.RectF
@@ -27,15 +28,16 @@ import com.aetheros.reflex.KillSwitch
 
 /**
  * Overlay HUD foreground service (specialUse): a non-touchable full-screen
- * layer drawing a status pill and a target ring, plus a separate touchable
- * floating panic STOP button. Redraws invalidate only the dirty region
- * (union of the old and new pill/target rects).
+ * layer drawing only an extremely small app logo in the corner.
+ * exactly like a human finger. Backend only, not a
+ * screen; stopping is by voice, with the notification STOP action as the
+ * silent fallback. Redraws invalidate only the dirty region (union of
+ * the old and new pill/target rects).
  */
 class HudOverlayService : Service() {
 
     private lateinit var windowManager: WindowManager
     private var hudView: HudView? = null
-    private var panicView: PanicButtonView? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -86,28 +88,6 @@ class HudOverlayService : Service() {
                 return
             }
         }
-        if (panicView == null) {
-            val density = resources.displayMetrics.density
-            val button = PanicButtonView(this)
-            val params = WindowManager.LayoutParams(
-                WindowManager.LayoutParams.WRAP_CONTENT,
-                WindowManager.LayoutParams.WRAP_CONTENT,
-                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
-                PixelFormat.TRANSLUCENT
-            )
-            params.gravity = Gravity.BOTTOM or Gravity.END
-            params.x = (16 * density).toInt()
-            params.y = (96 * density).toInt()
-            try {
-                windowManager.addView(button, params)
-                panicView = button
-            } catch (e: Exception) {
-                // HUD without panic button is still better than a crash; the
-                // notification stop action remains available.
-                panicView = null
-            }
-        }
     }
 
     private fun removeOverlayViews() {
@@ -119,14 +99,6 @@ class HudOverlayService : Service() {
             }
         }
         hudView = null
-        panicView?.let {
-            try {
-                windowManager.removeView(it)
-            } catch (e: Exception) {
-                // Already removed.
-            }
-        }
-        panicView = null
     }
 
     private fun createChannel() {
@@ -138,7 +110,7 @@ class HudOverlayService : Service() {
                     "AETHER-OS HUD",
                     NotificationManager.IMPORTANCE_LOW
                 ).apply {
-                    description = "Overlay HUD status and panic stop"
+                    description = "Overlay HUD status and stop"
                 }
             )
         }
@@ -178,7 +150,7 @@ class HudOverlayService : Service() {
         }
     }
 
-    /** Full-screen, touch-transparent drawing layer: pill + target ring. */
+    /** Touch-transparent layer that intentionally draws nothing. */
     private class HudView(context: Context) : View(context) {
 
         private var status: String = "AETHER-OS"
@@ -194,10 +166,10 @@ class HudOverlayService : Service() {
             textSize = 14f * density
             textAlign = Paint.Align.CENTER
         }
-        private val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.rgb(0, 229, 255)
-            style = Paint.Style.STROKE
-            strokeWidth = 3f * density
+        private val logoPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.rgb(0, 194, 168)
+            style = Paint.Style.FILL
+            alpha = 200
         }
         private val killedPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.rgb(198, 40, 40)
@@ -214,15 +186,8 @@ class HudOverlayService : Service() {
         }
 
         fun setTarget(bounds: Bounds?) {
-            val dirty = Rect()
-            targetRect()?.let { dirty.union(it) }
+            // Deliberately draws nothing: taps must look human, no ring.
             target = bounds
-            targetRect()?.let { dirty.union(it) }
-            if (!dirty.isEmpty) {
-                val pad = (8 * density).toInt()
-                dirty.inset(-pad, -pad)
-                invalidate(dirty)
-            }
         }
 
         private fun pillRect(): Rect {
@@ -247,27 +212,22 @@ class HudOverlayService : Service() {
 
         override fun onDraw(canvas: Canvas) {
             super.onDraw(canvas)
-            val pill = pillRect()
-            val pillF = RectF(pill)
-            val radius = pill.height() / 2f
-            canvas.drawRoundRect(pillF, radius, radius, pillPaint)
-            if (KillSwitch.isEngaged()) {
-                canvas.drawRoundRect(pillF, radius, radius, killedPaint)
+            // Only an extremely small app logo in the top corner.
+            // No pill, no ring, no words, nothing at the tap point.
+            val size = 26f * density
+            val x0 = width - size - 12f * density
+            val y0 = 12f * density
+            val k = size / 108f
+            fun px(x: Float) = x0 + x * k
+            fun py(y: Float) = y0 + y * k
+            val path = Path().apply {
+                moveTo(px(54f), py(18f))
+                lineTo(px(88f), py(90f)); lineTo(px(72f), py(90f))
+                lineTo(px(64f), py(72f)); lineTo(px(44f), py(72f))
+                lineTo(px(36f), py(90f)); lineTo(px(20f), py(90f))
+                close()
             }
-            val textY = pill.centerY() - (textPaint.descent() + textPaint.ascent()) / 2f
-            canvas.drawText(status, pill.centerX().toFloat(), textY, textPaint)
-
-            targetRect()?.let { rect ->
-                val ring = RectF(rect)
-                val r = 12f * density
-                canvas.drawRoundRect(ring, r, r, ringPaint)
-                // Corner ticks so the ring reads as a target, not a box.
-                val tick = 14f * density
-                canvas.drawLine(ring.left, ring.top - tick, ring.left, ring.top, ringPaint)
-                canvas.drawLine(ring.right, ring.top - tick, ring.right, ring.top, ringPaint)
-                canvas.drawLine(ring.left, ring.bottom, ring.left, ring.bottom + tick, ringPaint)
-                canvas.drawLine(ring.right, ring.bottom, ring.right, ring.bottom + tick, ringPaint)
-            }
+            canvas.drawPath(path, logoPaint)
         }
     }
 

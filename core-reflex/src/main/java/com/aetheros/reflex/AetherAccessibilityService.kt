@@ -1,7 +1,10 @@
 package com.aetheros.reflex
 
 import android.accessibilityservice.AccessibilityService
+import android.graphics.Bitmap
 import android.graphics.Rect
+import android.os.Build
+import android.view.Display
 import android.util.Log
 import android.view.KeyEvent
 import android.view.accessibility.AccessibilityEvent
@@ -9,6 +12,9 @@ import android.view.accessibility.AccessibilityNodeInfo
 import com.aetheros.common.ActionPlan
 import com.aetheros.common.Bounds
 import com.aetheros.common.GestureType
+import java.util.concurrent.Executors
+import kotlin.coroutines.resume
+import kotlinx.coroutines.suspendCancellableCoroutine
 
 /**
  * The reflex layer's hands and eyes.
@@ -131,6 +137,53 @@ class AetherAccessibilityService : AccessibilityService() {
         )
     }
 
+    /**
+     * L2 of the Smart Eye: one screenshot of the current display via
+     * AccessibilityService.takeScreenshot (API 30+; null below that, on
+     * failure, or on protected content the system refuses to capture).
+     * Returns a software ARGB_8888 bitmap safe for OCR; the hardware
+     * buffer is always closed. Honest null, never a fabricated frame.
+     */
+    internal suspend fun takeScreenshotBitmap(): Bitmap? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return null
+        if (KillSwitch.isEngaged()) return null
+        val executor = Executors.newSingleThreadExecutor()
+        try {
+            return suspendCancellableCoroutine { continuation ->
+                takeScreenshot(
+                    Display.DEFAULT_DISPLAY,
+                    executor,
+                    object : TakeScreenshotCallback {
+                        override fun onSuccess(result: ScreenshotResult) {
+                            val bitmap = try {
+                                val hardware = Bitmap.wrapHardwareBuffer(
+                                    result.hardwareBuffer,
+                                    result.colorSpace,
+                                )
+                                hardware?.copy(Bitmap.Config.ARGB_8888, false)
+                            } catch (e: Exception) {
+                                null
+                            } finally {
+                                try { result.hardwareBuffer.close() } catch (e: Exception) { }
+                            }
+                            if (continuation.isActive) continuation.resume(bitmap)
+                        }
+
+                        override fun onFailure(errorCode: Int) {
+                            Log.w(TAG, "screenshot failed code=$errorCode")
+                            if (continuation.isActive) continuation.resume(null)
+                        }
+                    },
+                )
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "screenshot error: ${e.message}")
+            return null
+        } finally {
+            executor.shutdown()
+        }
+    }
+
     private fun executePlan(plan: ActionPlan): Boolean {
         // Kill switch first, before any snapshot or gesture work: while engaged,
         // no plan executes, whatever its source or confidence. (PreActionGate and
@@ -212,6 +265,10 @@ class AetherAccessibilityService : AccessibilityService() {
             val service = instance ?: return null
             return service.captureSnapshot() ?: service.lastSnapshot
         }
+
+        /** Smart Eye L2 screenshot, or null when unavailable/protected. */
+        suspend fun takeScreenshotBitmap(): Bitmap? =
+            instance?.takeScreenshotBitmap()
 
         /**
          * Gate-checks and executes [plan]. Returns false if the service is not

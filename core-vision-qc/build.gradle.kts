@@ -23,6 +23,8 @@ android {
 
 dependencies {
     implementation(project(":core-common"))
+    implementation(project(":core-reflex"))
+    implementation(libs.mlkit.text.recognition)
     implementation(libs.kotlinx.coroutines.android)
     testImplementation(libs.junit)
 }
