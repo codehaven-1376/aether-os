@@ -525,7 +525,7 @@ class AetherAccessibilityService : AccessibilityService() {
         lastAutomationMs = System.currentTimeMillis()
         ReflexAudit.event(
             "identity.acted",
-            route=${ActRoute.SET_TEXT} setText " +
+            "route=${ActRoute.SET_TEXT} setText " +
                 "score=${"%.2f".format(match.second)}",
         )
         // Fresh read-back for caller verification (never a password:
