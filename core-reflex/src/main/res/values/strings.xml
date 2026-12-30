@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="aether_accessibility_service_label">AETHER-OS Reflex</string>
+    <string name="aether_accessibility_service_description">Reads the current screen structure so AETHER-OS can perform actions you request, verify the result, and stop instantly via the kill switch. It does not act in protected apps such as banking or PIN screens.</string>
+</resources>
