@@ -22,7 +22,7 @@ CI fix-loop runs until the APK builds green.
 - **core-graph** — Room UI graph (screens/edges, package+versionCode,
   success/failure counts), Dijkstra with mistake-memory edge blocking
   (weight -100 after repeated failures), cosine similarity.
-- **app** — Compose dashboard, 8 tabs, dark theme, one accent, HUD overlay
+- **app** — Compose dashboard, 5 tabs (Home, Control, Voice, Sense, AI; related screens behind segmented switches), dark theme, one accent, HUD overlay
   (status pill + target ring, dirty-rect redraw), floating panic button,
   notification stop, on-demand MediaProjection single-frame QC, manual-only
   WebView, persistent audit log.

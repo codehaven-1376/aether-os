@@ -55,19 +55,7 @@
             android:exported="false"
             android:foregroundServiceType="mediaProjection" />
 
-        <!-- Reflex core lives in :core-reflex; its config XML merges from there. -->
-        <service
-            android:name="com.aetheros.reflex.AetherAccessibilityService"
-            android:exported="true"
-            android:label="AETHER-OS Reflex"
-            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
-            <intent-filter>
-                <action android:name="android.accessibilityservice.AccessibilityService" />
-            </intent-filter>
-            <meta-data
-                android:name="android.accessibilityservice"
-                android:resource="@xml/accessibility_service_config" />
-        </service>
+        <!-- AetherAccessibilityService is declared in :core-reflex and merges in. -->
 
         <receiver
             android:name=".KillSwitchReceiver"

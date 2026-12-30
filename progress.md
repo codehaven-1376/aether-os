@@ -7,7 +7,7 @@ codehaven-1376/aether-os, parent pushes; coordinator did not push).
 
 | Module | Files | Status |
 |---|---|---|
-| app | 14 | Code-complete: 8 tabs, HUD, panic, MediaProjection 1-frame, WebView manual, audit log |
+| app | 14 | Code-complete: 5 tabs (Home, Control, Voice, Sense, AI; related screens behind segmented switches), HUD, panic, MediaProjection 1-frame, WebView manual, audit log |
 | core-reflex | 20 | Code-complete: service, canonicalizer, Zobrist, gates, verifier, gestures, kill-switch, 27 tests |
 | core-graph | 11 | Code-complete: Room, Dijkstra, mistake memory, cosine, 14 tests |
 | core-voice | 11 | Code-complete: ASR, intent prefetch, 2-stage gate (ECAPA interface-only fail-closed), demux |
