@@ -3,6 +3,7 @@ package com.aetheros.vision
 import android.graphics.Bitmap
 import com.aetheros.common.Bounds
 import com.google.mlkit.vision.common.InputImage
+import com.google.mlkit.vision.text.Text
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import kotlin.coroutines.resume
@@ -25,12 +26,18 @@ object OcrEngine {
         val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
         try {
             val image = InputImage.fromBitmap(bitmap, 0)
-            val result = suspendCancellableCoroutine { continuation ->
+            // Explicit Text? type: ML Kit returns a Play-services
+            // Task<Text>; never reference Task directly (that was the
+            // CI unresolved-reference failure), bridge via listeners.
+            val result = suspendCancellableCoroutine<Text?> { continuation ->
                 recognizer.process(image)
                     .addOnSuccessListener { text ->
                         if (continuation.isActive) continuation.resume(text)
                     }
                     .addOnFailureListener {
+                        if (continuation.isActive) continuation.resume(null)
+                    }
+                    .addOnCanceledListener {
                         if (continuation.isActive) continuation.resume(null)
                     }
             } ?: return emptyList()

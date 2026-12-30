@@ -18,10 +18,10 @@ class ActionContractTest {
           "screen_hash_before": 42,
           "expected_postcondition": "hash_changed",
           "gesture": "tap",
-          "target_bounds": {"left": 10, "top": 20, "right": 110, "bottom": 120},
+          "target_identity": {"text": "Play"},
           "source": "local_llm",
           "confidence": 0.9,
-          "verified_pre_bounds": true
+          "verified_identity": true
         }
     """.trimIndent()
 

@@ -18,10 +18,10 @@ class StrictActionParserTest {
           "screen_hash_before": 123456789,
           "expected_postcondition": "settings screen is visible",
           "gesture": "tap",
-          "target_bounds": {"left": 10, "top": 20, "right": 110, "bottom": 120},
+          "target_identity": {"text": "Play"},
           "source": "local_llm",
           "confidence": $confidence,
-          "verified_pre_bounds": true
+          "verified_identity": true
         }
     """.trimIndent()
 
@@ -61,7 +61,7 @@ class StrictActionParserTest {
         val grammar = GbnfGrammar.ACTION_JSON_GRAMMAR
         for (key in listOf(
             "schema_version", "request_id", "package_name", "gesture",
-            "target_bounds", "confidence", "verified_pre_bounds",
+            "target_identity", "confidence", "verified_identity",
         )) {
             assertTrue("grammar missing key $key", grammar.contains(key))
         }

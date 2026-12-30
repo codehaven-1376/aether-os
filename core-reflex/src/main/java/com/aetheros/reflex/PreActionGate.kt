@@ -12,24 +12,24 @@ data class GateDecision(
 )
 
 /**
- * Fail-closed check run immediately before any gesture is dispatched.
+ * Fail-closed check run immediately before any identity route runs.
  *
  * A plan is allowed only if ALL of these hold:
  *  - kill switch not engaged (parameter or the live [KillSwitch]),
  *  - [ActionContract.validate] reports no contract errors,
  *  - neither the plan package nor the on-screen package is a protected zone
  *    (banking, billing, PIN/lock screens — see core-common ProtectedZones),
- *  - the text of the node under the target bounds is not protected text
+ *  - the identified target's label is not protected text
  *    (password / PIN / OTP style targets),
  *  - a snapshot exists, is for the same package as the plan, and is fresh (<= 5s),
  *  - confidence >= 0.5 for clicks / long-clicks,
- *  - target bounds are present, positive, and screen-sized (not huge) for
- *    targeted gestures,
- *  - the caller verified the pre-action bounds ([ActionPlan.verifiedPreBounds]).
+ *  - click/long-click plans carry a real target identity (a plan has
+ *    no coordinates at all — zero-coordinate law),
+ *  - the caller verified the identity ([ActionPlan.verifiedIdentity]).
  *
- * BACK / HOME are untargeted: bounds, confidence and verified-bounds checks are
- * skipped for them, but kill switch, contract, protected-zone and snapshot
- * freshness checks still apply.
+ * BACK / HOME / RECENTS are untargeted global actions: identity and
+ * confidence checks are skipped for them, but kill switch, contract,
+ * protected-zone and snapshot freshness checks still apply.
  */
 class PreActionGate {
 
@@ -56,9 +56,7 @@ class PreActionGate {
         }
 
         val targeted = plan.gesture == GestureType.CLICK ||
-            plan.gesture == GestureType.LONG_CLICK ||
-            plan.gesture == GestureType.SWIPE_UP ||
-            plan.gesture == GestureType.SWIPE_DOWN
+            plan.gesture == GestureType.LONG_CLICK
 
         if (snapshot == null) {
             reasons.add("no screen snapshot")
@@ -82,37 +80,35 @@ class PreActionGate {
         }
 
         if (targeted) {
-            val bounds = plan.targetBounds
-            if (bounds == null) {
-                reasons.add("missing target bounds for ${plan.gesture}")
+            val identity = plan.targetIdentity
+            if (identity == null || !identity.hasIdentity) {
+                reasons.add("missing target identity for ${plan.gesture}")
             } else {
-                if (!bounds.isValid || bounds.width <= 0 || bounds.height <= 0) {
-                    reasons.add("invalid target bounds: $bounds")
-                }
-                if (bounds.width > MAX_BOUNDS_PX || bounds.height > MAX_BOUNDS_PX) {
-                    reasons.add("target bounds implausibly large: $bounds")
-                }
-                if (bounds.centerX < 0 || bounds.centerY < 0 ||
-                    bounds.centerX > MAX_BOUNDS_PX || bounds.centerY > MAX_BOUNDS_PX
+                val label = identity.label
+                if (!label.isNullOrBlank() &&
+                    ProtectedZones.isProtectedText(label)
                 ) {
-                    reasons.add("target center off-screen: $bounds")
+                    reasons.add("protected target text")
                 }
-                // Protected-text check on the node actually under the target.
-                val targetText = snapshot?.root?.let { root ->
-                    root.flatten()
-                        .filter {
-                            bounds.centerX in it.bounds.left..it.bounds.right &&
-                                bounds.centerY in it.bounds.top..it.bounds.bottom
-                        }
-                        .minByOrNull { it.bounds.width.toLong() * it.bounds.height.toLong() }
-                        ?.let { node -> node.text ?: node.contentDescription }
-                }
-                if (!targetText.isNullOrBlank() && ProtectedZones.isProtectedText(targetText)) {
+                // The live node carrying this identity must not be a
+                // protected target either (label may have changed).
+                val liveLabel = snapshot?.root?.flatten()
+                    ?.firstOrNull { node ->
+                        (identity.viewId != null &&
+                            node.viewId == identity.viewId) ||
+                            (label != null &&
+                                (node.text == label ||
+                                    node.contentDescription == label))
+                    }
+                    ?.let { it.text ?: it.contentDescription }
+                if (!liveLabel.isNullOrBlank() &&
+                    ProtectedZones.isProtectedText(liveLabel)
+                ) {
                     reasons.add("protected target text")
                 }
             }
-            if (!plan.verifiedPreBounds) {
-                reasons.add("pre-action bounds not verified")
+            if (!plan.verifiedIdentity) {
+                reasons.add("identity not verified")
             }
         }
 
@@ -128,6 +124,5 @@ class PreActionGate {
     companion object {
         const val MAX_SNAPSHOT_AGE_MS = 5_000L
         const val MIN_CLICK_CONFIDENCE = 0.5
-        const val MAX_BOUNDS_PX = 10_000
     }
 }

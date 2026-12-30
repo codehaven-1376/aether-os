@@ -4,6 +4,7 @@ import com.aetheros.common.ActionPlan
 import com.aetheros.common.ActionSource
 import com.aetheros.common.Bounds
 import com.aetheros.common.GestureType
+import com.aetheros.common.TargetIdentity
 import com.aetheros.common.Postcondition
 import com.aetheros.common.PostconditionType
 
@@ -62,8 +63,8 @@ internal object TestFixtures {
         packageName: String = "com.example.app",
         gesture: GestureType = GestureType.CLICK,
         confidence: Double = 0.9,
-        targetBounds: Bounds? = Bounds(100, 200, 300, 280),
-        verifiedPreBounds: Boolean = true,
+        targetIdentity: TargetIdentity? = TargetIdentity(text = "Play"),
+        verifiedIdentity: Boolean = true,
         postcondition: Postcondition = Postcondition(
             type = PostconditionType.HASH_CHANGED,
             expectedText = null,
@@ -82,10 +83,10 @@ internal object TestFixtures {
             screenHashBefore = screenHashBefore,
             expectedPostcondition = postcondition,
             gesture = gesture,
-            targetBounds = targetBounds,
+            targetIdentity = targetIdentity,
             source = ActionSource.REFLEX,
             confidence = confidence,
-            verifiedPreBounds = verifiedPreBounds,
+            verifiedIdentity = verifiedIdentity,
             errorCode = null,
             fallbackAction = null,
         )

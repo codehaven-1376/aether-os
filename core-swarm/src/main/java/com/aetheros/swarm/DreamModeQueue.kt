@@ -40,3 +40,39 @@ class InMemoryDreamModeQueue : DreamModeQueue {
         tasks.clear()
     }
 }
+
+/**
+ * Drain queued dream tasks on the worker mesh LOW lane: background
+ * learning/reflection runs only when judge/perception lanes are idle,
+ * pauses automatically when the phone is hot, and overflow drops
+ * instead of blocking anything important. Returns how many tasks
+ * actually ran; dropped/failed tasks are counted out, never retried
+ * silently. The queue is cleared up front so a crash mid-drain does
+ * not replay stale dreams forever.
+ */
+suspend fun DreamModeQueue.drainOnLowLane(
+    mesh: com.aetheros.common.WorkerMesh,
+    handler: suspend (String) -> Unit,
+): Int {
+    val tasks = pending()
+    clear()
+    if (tasks.isEmpty()) return 0
+    val deferreds = tasks.map { task ->
+        mesh.submit(com.aetheros.common.Lane.LOW) { handler(task) }
+    }
+    var ran = 0
+    for (deferred in deferreds) {
+        try {
+            deferred.await()
+            ran++
+        } catch (e: com.aetheros.common.WorkerDroppedException) {
+            // Dream work is expendable by design.
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            deferreds.forEach { it.cancel() }
+            throw e
+        } catch (e: Exception) {
+            // One failed dream must not stop the rest.
+        }
+    }
+    return ran
+}

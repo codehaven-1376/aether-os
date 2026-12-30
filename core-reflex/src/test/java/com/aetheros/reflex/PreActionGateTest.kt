@@ -78,9 +78,9 @@ class PreActionGateTest {
     }
 
     @Test
-    fun `unverified pre-bounds are blocked`() {
+    fun `unverified identity is blocked`() {
         val decision = gate.evaluate(
-            TestFixtures.plan(verifiedPreBounds = false),
+            TestFixtures.plan(verifiedIdentity = false),
             TestFixtures.snapshot(),
             killSwitchEngaged = false,
         )

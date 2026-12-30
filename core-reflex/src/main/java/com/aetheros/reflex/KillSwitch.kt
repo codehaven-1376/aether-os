@@ -8,8 +8,8 @@ import kotlinx.coroutines.flow.asStateFlow
  * The automation kill switch: one of the three stop layers (floating panic button,
  * notification action, volume key — see AetherAccessibilityService.onKeyEvent).
  *
- * While engaged, [PreActionGate] rejects every plan and [GestureEngine] refuses to
- * dispatch, so no pending or newly planned gesture can execute. Engaging is
+ * While engaged, [PreActionGate] rejects every plan and identity routes
+ * refuse to run, so no pending or newly planned action can execute. Engaging is
  * immediate and synchronous; resetting is an explicit user action in the HUD.
  */
 object KillSwitch {

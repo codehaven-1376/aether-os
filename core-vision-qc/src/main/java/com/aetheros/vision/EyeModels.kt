@@ -18,7 +18,7 @@ import kotlin.math.min
  * living-being generation anywhere in this layer.
  */
 
-enum class EyeSource { TREE, OCR }
+enum class EyeSource { TREE, OCR, CANVAS }
 
 /** One perceived screen element, whatever layer saw it. */
 data class EyeElement(
@@ -28,6 +28,12 @@ data class EyeElement(
     /** 0..1. Tree nodes are exact (1.0); OCR carries recognizer confidence. */
     val confidence: Float,
     val clickable: Boolean,
+    /**
+     * Stable learning identity when the source has one (canvas
+     * virtual nodes: role + fingerprint). Null for tree/OCR, where
+     * graph learning falls back to text/cell keys.
+     */
+    val identityKey: String? = null,
 )
 
 /** One fused perception of the screen at a moment. */

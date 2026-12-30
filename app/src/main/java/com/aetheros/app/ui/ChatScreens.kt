@@ -2,6 +2,7 @@ package com.aetheros.app.ui
 
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -14,6 +15,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -43,6 +45,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import com.aetheros.app.chat.Chat
 import com.aetheros.app.chat.ChatMessage
@@ -221,6 +225,24 @@ fun ChatScreen(
             ) {
                 items(messages) { message -> MessageBubble(message) }
             }
+            if (router.patternCaptureActive) {
+                PatternDrawGrid { sequence ->
+                    scope.launch {
+                        busy = true
+                        router.submitPattern(sequence)?.let { reply ->
+                            chat = store.appendMessage(
+                                chatId,
+                                ChatMessage(
+                                    fromUser = false,
+                                    text = reply,
+                                    tsMs = System.currentTimeMillis(),
+                                ),
+                            )
+                        }
+                        busy = false
+                    }
+                }
+            }
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -233,6 +255,13 @@ fun ChatScreen(
                     modifier = Modifier.weight(1f),
                     placeholder = { Text("Likhen ya bolen") },
                     maxLines = 4,
+                    // SecureVault password step: typed characters
+                    // are masked, shown to no one.
+                    visualTransformation = if (router.maskChatInput) {
+                        PasswordVisualTransformation()
+                    } else {
+                        VisualTransformation.None
+                    },
                 )
                 IconButton(
                     enabled = input.isNotBlank() && !busy,
@@ -308,6 +337,66 @@ private fun MessageBubble(message: ChatMessage) {
                 } else {
                     MaterialTheme.colorScheme.onSurfaceVariant
                 },
+            )
+        }
+    }
+}
+
+/**
+ * Pattern draw grid for APP vault lock: tap dots in order,
+ * Done sends the sequence. Sequence is never shown as text,
+ * never stored in chat history.
+ */
+@Composable
+private fun PatternDrawGrid(onDone: (List<Int>) -> Unit) {
+    var selected by remember { mutableStateOf<List<Int>>(emptyList()) }
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 24.dp, vertical = 8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Text("Pattern banayen")
+        for (row in 0..2) {
+            Row(horizontalArrangement = Arrangement.spacedBy(28.dp)) {
+                for (col in 0..2) {
+                    val dot = row * 3 + col + 1
+                    Box(
+                        modifier = Modifier
+                            .size(56.dp)
+                            .clip(CircleShape)
+                            .background(
+                                if (dot in selected) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceVariant
+                                },
+                            )
+                            .clickable {
+                                if (dot !in selected) {
+                                    selected = selected + dot
+                                }
+                            },
+                    )
+                }
+            }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+            Text(
+                "Saaf",
+                modifier = Modifier.clickable { selected = emptyList() },
+                color = MaterialTheme.colorScheme.primary,
+            )
+            Text(
+                "Done",
+                modifier = Modifier.clickable {
+                    if (selected.size >= 4) {
+                        onDone(selected)
+                        selected = emptyList()
+                    }
+                },
+                color = MaterialTheme.colorScheme.primary,
             )
         }
     }

@@ -22,6 +22,7 @@ object ProtectedZones {
         "com.coinbase.android",
         "com.binance.dev",
         "com.android.settings", // lock / PIN settings live here
+        "com.android.systemui", // device lock screen / keyguard
         "com.google.android.packageinstaller",
         "com.android.packageinstaller",
     )

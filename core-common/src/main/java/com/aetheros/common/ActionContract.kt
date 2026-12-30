@@ -14,8 +14,41 @@ data class Bounds(
     val isValid: Boolean get() = width > 0 && height > 0 && left >= 0 && top >= 0
 }
 
+/**
+ * Identity actions only. Owner order: coordinates are not trusted,
+ * not even as a fallback — so there is no swipe/tap-at-x,y action in
+ * this contract at all. CLICK means "the identified element performs
+ * its own click"; SCROLL_* means "the identified scrollable node
+ * performs its own scroll".
+ */
 enum class GestureType {
-    CLICK, LONG_CLICK, SWIPE_UP, SWIPE_DOWN, BACK, HOME,
+    CLICK, LONG_CLICK, SCROLL_FORWARD, SCROLL_BACKWARD, BACK, HOME, RECENTS,
+}
+
+/**
+ * Who the target element is — never where it is. A plan carries this
+ * identity and the reflex layer re-resolves the live node at act
+ * time; no x/y exists anywhere in a plan.
+ */
+data class TargetIdentity(
+    val viewId: String? = null,
+    val text: String? = null,
+    val contentDescription: String? = null,
+    val className: String? = null,
+) {
+    val label: String?
+        get() = text?.trim()?.takeIf { it.isNotEmpty() }
+            ?: contentDescription?.trim()?.takeIf { it.isNotEmpty() }
+
+    /** True when at least one stable identity field is present. */
+    val hasIdentity: Boolean
+        get() = !viewId.isNullOrBlank() || label != null ||
+            !className.isNullOrBlank()
+
+    /** Stable cache signature (identity only, no position). */
+    fun signature(): String =
+        listOf(viewId, label, className)
+            .joinToString("|") { it?.trim()?.lowercase() ?: "" }
 }
 
 enum class ActionSource {
@@ -43,10 +76,10 @@ data class ActionPlan(
     val screenHashBefore: Long,
     val expectedPostcondition: Postcondition,
     val gesture: GestureType,
-    val targetBounds: Bounds?,
+    val targetIdentity: TargetIdentity?,
     val source: ActionSource,
     val confidence: Double,
-    val verifiedPreBounds: Boolean,
+    val verifiedIdentity: Boolean,
     val errorCode: String? = null,
     val fallbackAction: String? = null,
 )
@@ -55,8 +88,9 @@ data class ActionPlan(
  * The inter-layer action contract. Pure Kotlin (no org.json) so the exact
  * same parser runs in unit tests, the reflex gate and the LLM output path.
  * Wire format is snake_case JSON; gesture/source spellings match the GBNF
- * grammar in core-jni-llm (tap, long_press, swipe_up, swipe_down, back,
- * home / reflex, local_llm, cloud_swarm, user).
+ * grammar in core-jni-llm (tap, long_press, scroll_down, scroll_up, back,
+ * home, recents / reflex, local_llm, cloud_swarm, user). A plan carrying
+ * target_bounds is refused outright: coordinates are not an action.
  */
 object ActionContract {
 
@@ -73,16 +107,15 @@ object ActionContract {
         if (plan.confidence < 0.0 || plan.confidence > 1.0) {
             errors += "confidence ${plan.confidence} outside 0..1"
         }
-        val targeted = plan.gesture == GestureType.CLICK ||
-            plan.gesture == GestureType.LONG_CLICK ||
-            plan.gesture == GestureType.SWIPE_UP ||
-            plan.gesture == GestureType.SWIPE_DOWN
-        if (targeted) {
-            val bounds = plan.targetBounds
-            if (bounds == null) {
-                errors += "target_bounds required for ${plan.gesture}"
-            } else if (!bounds.isValid) {
-                errors += "target_bounds invalid: $bounds"
+        if (plan.gesture == GestureType.CLICK ||
+            plan.gesture == GestureType.LONG_CLICK
+        ) {
+            val identity = plan.targetIdentity
+            if (identity == null || !identity.hasIdentity) {
+                errors += "target_identity required for ${plan.gesture}"
+            }
+            if (!plan.verifiedIdentity) {
+                errors += "identity not verified for ${plan.gesture}"
             }
         }
         if (plan.expectedPostcondition.timeoutMs <= 0) {
@@ -100,10 +133,11 @@ object ActionContract {
         val gesture = when (str("gesture")?.lowercase()) {
             "tap", "click" -> GestureType.CLICK
             "long_press", "long_click" -> GestureType.LONG_CLICK
-            "swipe_up", "swipe" -> GestureType.SWIPE_UP
-            "swipe_down", "scroll" -> GestureType.SWIPE_DOWN
+            "scroll_down", "scroll_forward" -> GestureType.SCROLL_FORWARD
+            "scroll_up", "scroll_backward" -> GestureType.SCROLL_BACKWARD
             "back" -> GestureType.BACK
             "home" -> GestureType.HOME
+            "recents" -> GestureType.RECENTS
             else -> return null
         }
         val source = when (str("source")?.lowercase()) {
@@ -115,13 +149,16 @@ object ActionContract {
             "user" -> ActionSource.USER
             else -> return null
         }
-        val boundsMap = root["target_bounds"] as? Map<*, *>
-        val bounds = boundsMap?.let {
-            val left = (it["left"] as? Number)?.toInt() ?: return null
-            val top = (it["top"] as? Number)?.toInt() ?: return null
-            val right = (it["right"] as? Number)?.toInt() ?: return null
-            val bottom = (it["bottom"] as? Number)?.toInt() ?: return null
-            Bounds(left, top, right, bottom)
+        // Zero-coordinate law: a coordinate plan is not a plan.
+        if (root.containsKey("target_bounds")) return null
+        val identityMap = root["target_identity"] as? Map<*, *>
+        val identity = identityMap?.let {
+            TargetIdentity(
+                viewId = it["view_id"] as? String,
+                text = it["text"] as? String,
+                contentDescription = it["content_description"] as? String,
+                className = it["class_name"] as? String,
+            )
         }
         return ActionPlan(
             schemaVersion = long("schema_version")?.toInt() ?: return null,
@@ -132,10 +169,10 @@ object ActionContract {
             screenHashBefore = long("screen_hash_before") ?: 0L,
             expectedPostcondition = parsePostcondition(root["expected_postcondition"]),
             gesture = gesture,
-            targetBounds = bounds,
+            targetIdentity = identity,
             source = source,
             confidence = (root["confidence"] as? Number)?.toDouble() ?: return null,
-            verifiedPreBounds = bool("verified_pre_bounds") ?: false,
+            verifiedIdentity = bool("verified_identity") ?: false,
             errorCode = str("error_code"),
             fallbackAction = str("fallback_action"),
         )
@@ -172,10 +209,11 @@ object ActionContract {
         val gesture = when (plan.gesture) {
             GestureType.CLICK -> "tap"
             GestureType.LONG_CLICK -> "long_press"
-            GestureType.SWIPE_UP -> "swipe_up"
-            GestureType.SWIPE_DOWN -> "swipe_down"
+            GestureType.SCROLL_FORWARD -> "scroll_down"
+            GestureType.SCROLL_BACKWARD -> "scroll_up"
             GestureType.BACK -> "back"
             GestureType.HOME -> "home"
+            GestureType.RECENTS -> "recents"
         }
         val source = plan.source.name.lowercase()
         val post = plan.expectedPostcondition
@@ -184,8 +222,22 @@ object ActionContract {
         } else {
             quote(post.type.name.lowercase())
         }
-        val boundsJson = plan.targetBounds?.let {
-            """{"left":${it.left},"top":${it.top},"right":${it.right},"bottom":${it.bottom}}"""
+        val identityJson = plan.targetIdentity?.let { id ->
+            buildString {
+                append('{')
+                var first = true
+                fun field(name: String, value: String?) {
+                    if (value == null) return
+                    if (!first) append(',')
+                    first = false
+                    append(quote(name)).append(':').append(quote(value))
+                }
+                field("view_id", id.viewId)
+                field("text", id.text)
+                field("content_description", id.contentDescription)
+                field("class_name", id.className)
+                append('}')
+            }
         } ?: "null"
         return buildString {
             append('{')
@@ -197,10 +249,10 @@ object ActionContract {
             append("\"screen_hash_before\":").append(plan.screenHashBefore).append(',')
             append("\"expected_postcondition\":").append(postJson).append(',')
             append("\"gesture\":").append(quote(gesture)).append(',')
-            append("\"target_bounds\":").append(boundsJson).append(',')
+            append("\"target_identity\":").append(identityJson).append(',')
             append("\"source\":").append(quote(source)).append(',')
             append("\"confidence\":").append(plan.confidence).append(',')
-            append("\"verified_pre_bounds\":").append(plan.verifiedPreBounds)
+            append("\"verified_identity\":").append(plan.verifiedIdentity)
             plan.errorCode?.let { append(",\"error_code\":").append(quote(it)) }
             plan.fallbackAction?.let { append(",\"fallback_action\":").append(quote(it)) }
             append('}')

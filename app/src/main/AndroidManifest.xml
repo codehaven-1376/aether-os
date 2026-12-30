@@ -11,6 +11,9 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.VIBRATE" />
+    <!-- SecureVault fingerprint gate (system prompt only; no
+         fingerprint data ever reaches the app). -->
+    <uses-permission android:name="android.permission.USE_BIOMETRIC" />
 
     <!-- Lets "open <app>" resolve launcher apps by name. -->
     <queries>
@@ -22,6 +25,8 @@
 
     <application
         android:allowBackup="true"
+        android:dataExtractionRules="@xml/data_extraction_rules"
+        android:fullBackupContent="@xml/backup_rules"
         android:icon="@drawable/ic_aether_logo"
         android:label="AETHER-OS"
         android:supportsRtl="true"
@@ -64,6 +69,19 @@
             android:foregroundServiceType="mediaProjection" />
 
         <!-- AetherAccessibilityService is declared in :core-reflex and merges in. -->
+
+        <!-- NotificationBrain: read-only summaries, only after the user
+             grants notification access in system settings. Never
+             auto-replies or dismisses. -->
+        <service
+            android:name=".brain.AetherNotificationListener"
+            android:exported="true"
+            android:label="AETHER-OS notifications"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+        </service>
 
         <receiver
             android:name=".KillSwitchReceiver"

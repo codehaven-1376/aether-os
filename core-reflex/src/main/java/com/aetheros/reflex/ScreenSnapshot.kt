@@ -19,6 +19,13 @@ data class UiNodeSnapshot(
     val visible: Boolean,
     val enabled: Boolean,
     val children: List<UiNodeSnapshot> = emptyList(),
+    /** Form fields (FormBrain): editable text input. */
+    val editable: Boolean = false,
+    /** Password field: content is never read, filled, or stored. */
+    val password: Boolean = false,
+    val hintText: String? = null,
+    /** Android InputType raw value, 0 when unknown. */
+    val inputType: Int = 0,
 ) {
     /** Depth-first flattening of this subtree, self first. */
     fun flatten(): List<UiNodeSnapshot> {

@@ -1,55 +1,138 @@
 package com.aetheros.graph
 
 import android.content.Context
+import com.aetheros.common.AetherWorkers
+import com.aetheros.common.Lane
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 
 /**
- * Persistent UI navigation graph: screens the agent has seen and the
- * action edges that move between them.
+ * Persistent UI navigation graph + Screen Learning layer.
  *
- * Mistake memory: every edge tracks success/failure counts and a traversal
- * weight. A success lowers the weight (proven route, preferred by
- * [Dijkstra]); a failure raises it. An edge that has failed
- * [BLOCK_FAILURE_THRESHOLD] or more times without ever succeeding is
- * blocked — its weight is set to [BLOCKED_WEIGHT] (-100) and [Dijkstra]
- * will never route through it again. If such an edge is ever executed
- * manually and succeeds, the success count unblocks it and the weight is
- * recomputed normally.
+ * Owner rule: graph memory is a learning layer, never a trusted
+ * archive. Memory is keyed by package + versionCode; a version
+ * mismatch purges the package's screens and edges before any use
+ * ([ScreenLearningEngine.ensureVersion]), revisits reconcile
+ * add/remove/update in place, and Tier-0 known-screen use requires
+ * version match + trust. Mistake memory is unchanged: failures raise
+ * edge weight, [BLOCK_FAILURE_THRESHOLD] failures with no success
+ * block the edge at [BLOCKED_WEIGHT]; weights survive reconciliation
+ * only on edges that still exist.
  */
-class UiGraphRepository(context: Context) {
+class UiGraphRepository(context: Context) : GraphStore {
 
-    private val dao: GraphDao = AetherDatabase.get(context.applicationContext).graphDao()
+    private val dao: GraphDao =
+        AetherDatabase.get(context.applicationContext).graphDao()
 
-    /** Records a visit to a screen, creating it on first sight. */
-    suspend fun recordScreen(hash: Long, packageName: String, versionCode: Long) {
-        val now = System.currentTimeMillis()
-        val existing = dao.getScreen(hash)
-        if (existing == null) {
-            dao.upsertScreen(
-                ScreenEntity(
-                    screenHash = hash,
-                    packageName = packageName,
-                    versionCode = versionCode,
-                    firstSeenMs = now,
-                    lastSeenMs = now,
-                    visitCount = 1,
-                )
-            )
-        } else {
-            dao.upsertScreen(
-                existing.copy(
-                    packageName = packageName,
-                    versionCode = versionCode,
-                    lastSeenMs = now,
-                    visitCount = existing.visitCount + 1,
-                )
-            )
+    val learning: ScreenLearningEngine = ScreenLearningEngine(this)
+
+    // -- GraphStore (Room adapter) ---------------------------------------
+
+    override suspend fun packageVersion(packageName: String) =
+        dao.packageVersion(packageName)
+
+    override suspend fun upsertPackageVersion(version: PackageVersionEntity) =
+        dao.upsertPackageVersion(version)
+
+    override suspend fun screensForPackage(packageName: String) =
+        dao.screensForPackage(packageName)
+
+    override suspend fun screenByHash(hash: Long) = dao.getScreen(hash)
+
+    override suspend fun screenBySignature(packageName: String, signature: Long) =
+        dao.screenBySignature(packageName, signature)
+
+    override suspend fun upsertScreen(screen: ScreenEntity) =
+        dao.upsertScreen(screen)
+
+    override suspend fun deleteScreensForPackage(packageName: String) =
+        dao.deleteScreensForPackage(packageName)
+
+    override suspend fun deleteScreens(hashes: List<Long>) {
+        if (hashes.isNotEmpty()) dao.deleteScreens(hashes)
+    }
+
+    override suspend fun edgesForPackage(packageName: String) =
+        dao.edgesForPackage(packageName)
+
+    override suspend fun allEdges() = dao.allEdges()
+
+    override suspend fun deleteEdgesForPackage(packageName: String) =
+        dao.deleteEdgesForPackage(packageName)
+
+    override suspend fun deleteEdgesTouching(hashes: List<Long>) {
+        if (hashes.isNotEmpty()) dao.deleteEdgesTouching(hashes)
+    }
+
+    override suspend fun deleteEdges(ids: List<Long>) {
+        if (ids.isNotEmpty()) dao.deleteEdges(ids)
+    }
+
+    override suspend fun insertEdge(edge: EdgeEntity): Long =
+        dao.insertEdge(edge)
+
+    // -- Learning entry points -------------------------------------------
+
+    /** Purge-or-trust gate; call before routing/tapping from memory. */
+    suspend fun ensureVersion(
+        packageName: String,
+        versionCode: Long,
+        versionName: String?,
+    ): VersionTrust = learning.ensureVersion(
+        packageName, versionCode, versionName, System.currentTimeMillis(),
+    )
+
+    /** Learn/reconcile one observed screen (version gate included). */
+    suspend fun observe(observed: ObservedScreen): ReconcileResult =
+        learning.observe(observed)
+
+    /**
+     * Fire-and-forget learning on the WorkerMesh NORMAL lane: perception
+     * and judging never wait behind memory consolidation.
+     */
+    fun observeAsync(observed: ObservedScreen) {
+        learningScope.launch {
+            runCatching {
+                AetherWorkers.mesh.submit(Lane.NORMAL) {
+                    learning.observe(observed)
+                }.await()
+            }
         }
     }
 
+    /** Tier-0 gate: version match + trust threshold. */
+    suspend fun isTrustedKnownScreen(
+        packageName: String,
+        versionCode: Long,
+        screenHash: Long,
+    ): Boolean = learning.isTrustedKnownScreen(packageName, versionCode, screenHash)
+
+    /** Records a visit; version mismatch purges first, never trusts stale. */
+    suspend fun recordScreen(
+        hash: Long,
+        packageName: String,
+        versionCode: Long,
+        versionName: String? = null,
+        elements: List<ObservedElement> = emptyList(),
+    ) {
+        learning.observe(
+            ObservedScreen(
+                packageName = packageName,
+                versionCode = versionCode,
+                versionName = versionName,
+                screenHash = hash,
+                elements = elements,
+                nowMs = System.currentTimeMillis(),
+            ),
+        )
+    }
+
     /**
-     * Records the outcome of taking [action] from [fromHash] to [toHash],
-     * updating counts and recomputing the weight (see class docs for the
-     * mistake-memory blocking rule).
+     * Records a traversal outcome under the app's current version.
+     * Stale-version edges were already purged by [ensureVersion], so a
+     * recorded edge always belongs to the trusted version.
      */
     suspend fun recordEdge(
         fromHash: Long,
@@ -57,6 +140,7 @@ class UiGraphRepository(context: Context) {
         action: String,
         packageName: String,
         success: Boolean,
+        versionCode: Long = 0L,
     ) {
         val now = System.currentTimeMillis()
         val existing = dao.getEdge(fromHash, toHash, action)
@@ -69,11 +153,12 @@ class UiGraphRepository(context: Context) {
                     toHash = toHash,
                     action = action,
                     packageName = packageName,
+                    versionCode = versionCode,
                     successCount = successCount,
                     failureCount = failureCount,
                     weight = computeWeight(successCount, failureCount),
                     lastUsedMs = now,
-                )
+                ),
             )
         } else {
             val successCount = existing.successCount + if (success) 1 else 0
@@ -81,22 +166,17 @@ class UiGraphRepository(context: Context) {
             dao.updateEdge(
                 existing.copy(
                     packageName = packageName,
+                    versionCode = versionCode,
                     successCount = successCount,
                     failureCount = failureCount,
                     weight = computeWeight(successCount, failureCount),
                     lastUsedMs = now,
-                )
+                ),
             )
         }
     }
 
-    /**
-     * Penalises an edge after a mistake (wrong screen reached, action had
-     * no effect, verification failed). Counts as a failure; repeated
-     * penalties with no success block the edge via mistake memory. An
-     * unknown edge is created as a failure record so the mistake is still
-     * remembered.
-     */
+    /** Penalises an edge after a mistake; counts as a failure. */
     suspend fun penalizeEdge(fromHash: Long, toHash: Long, action: String) {
         val now = System.currentTimeMillis()
         val existing = dao.getEdge(fromHash, toHash, action)
@@ -107,11 +187,12 @@ class UiGraphRepository(context: Context) {
                     toHash = toHash,
                     action = action,
                     packageName = "",
+                    versionCode = 0L,
                     successCount = 0,
                     failureCount = 1,
                     weight = computeWeight(successCount = 0, failureCount = 1),
                     lastUsedMs = now,
-                )
+                ),
             )
         } else {
             val failureCount = existing.failureCount + 1
@@ -120,27 +201,37 @@ class UiGraphRepository(context: Context) {
                     failureCount = failureCount,
                     weight = computeWeight(existing.successCount, failureCount),
                     lastUsedMs = now,
-                )
+                ),
             )
         }
     }
 
     /**
-     * Lowest-cost known route from [fromHash] to [toHash] as an ordered
-     * list of edges, or an empty list when no route is known (or the two
-     * hashes are the same screen).
+     * Lowest-cost known route, restricted to edges learned under
+     * [versionCode] for [packageName] when given: stale-version memory
+     * is never routed, even if a purge has not run yet.
      */
-    suspend fun findPath(fromHash: Long, toHash: Long): List<GraphEdge> {
-        val edges = dao.allEdges().map { entity ->
-            GraphEdge(
-                from = entity.fromHash,
-                to = entity.toHash,
-                action = entity.action,
-                weight = entity.weight,
-                successCount = entity.successCount,
-                failureCount = entity.failureCount,
-            )
-        }
+    suspend fun findPath(
+        fromHash: Long,
+        toHash: Long,
+        packageName: String? = null,
+        versionCode: Long? = null,
+    ): List<GraphEdge> {
+        val edges = dao.allEdges()
+            .filter { edge ->
+                packageName == null || edge.packageName != packageName ||
+                    versionCode == null || edge.versionCode == versionCode
+            }
+            .map { entity ->
+                GraphEdge(
+                    from = entity.fromHash,
+                    to = entity.toHash,
+                    action = entity.action,
+                    weight = entity.weight,
+                    successCount = entity.successCount,
+                    failureCount = entity.failureCount,
+                )
+            }
         return Dijkstra.shortestPath(edges, fromHash, toHash)
     }
 
@@ -160,11 +251,9 @@ class UiGraphRepository(context: Context) {
         private const val FAILURE_COST: Double = 0.5
         private const val MIN_WEIGHT: Double = 0.1
 
-        /**
-         * Traversal cost for an edge with the given history: base cost,
-         * discounted per success, raised per failure, floored at
-         * [MIN_WEIGHT] — or [BLOCKED_WEIGHT] once mistake memory blocks it.
-         */
+        private val learningScope =
+            CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
         fun computeWeight(successCount: Int, failureCount: Int): Double {
             if (successCount == 0 && failureCount >= BLOCK_FAILURE_THRESHOLD) {
                 return BLOCKED_WEIGHT

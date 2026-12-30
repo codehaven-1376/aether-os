@@ -9,6 +9,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Thermal/battery governor for the worker mesh + byte budgets.
+        ThermalGuard.start(this)
         // Permissions are asked by the in-app gate on first start.
         setContent {
             AetherApp()

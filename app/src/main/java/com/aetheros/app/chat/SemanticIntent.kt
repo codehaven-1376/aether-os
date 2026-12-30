@@ -4,6 +4,7 @@ import kotlin.math.sqrt
 
 enum class SemanticIntent {
     STOP, OPEN_APP, TAP, BACK, HOME, SCROLL_DOWN, SCROLL_UP, DESTRUCTIVE, QUESTION,
+    SCREEN_QUESTION,
 }
 
 data class SemanticResult(
@@ -95,6 +96,15 @@ object SemanticIntentClassifier {
             "bhejo", "message bhejo", "transfer karo", "paise bhejo",
             "حذف کرو", "مٹاؤ", "ہٹاؤ", "بھیجو", "ادا کرو",
         ),
+        SemanticIntent.SCREEN_QUESTION to listOf(
+            "screen par kya hai", "screen pe kya hai", "screen par kya dikh raha hai",
+            "ye screen par kya hai", "is screen par kya hai", "screen batao",
+            "screen par kya likha hai", "ye kya dikh raha hai", "kya nazar aa raha hai",
+            "what is on the screen", "what is on my screen", "describe the screen",
+            "what do you see", "what is showing", "read the screen",
+            "اسکرین پر کیا ہے", "اسکرین پر کیا دکھ رہا ہے", "یہ کیا دکھ رہا ہے",
+            "اسکرین بتاؤ", "اسکرین پر کیا لکھا ہے",
+        ),
         SemanticIntent.QUESTION to listOf(
             "kya", "kaise", "kyun", "kab", "kahan", "batao", "samjhao",
             "what", "how", "why", "when", "where", "tell me", "explain",
@@ -174,6 +184,8 @@ object SemanticIntentClassifier {
         return when {
             bestIntent == SemanticIntent.QUESTION ->
                 SemanticResult(SemanticIntent.QUESTION, null, bestScore, false)
+            bestIntent == SemanticIntent.SCREEN_QUESTION && !unsure ->
+                SemanticResult(SemanticIntent.SCREEN_QUESTION, null, bestScore, false)
             unsure && looksLikeQuestion ->
                 SemanticResult(SemanticIntent.QUESTION, null, bestScore, false)
             unsure ->

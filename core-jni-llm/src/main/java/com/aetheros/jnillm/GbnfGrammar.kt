@@ -7,7 +7,7 @@ package com.aetheros.jnillm
  * when the native inference engine lands, so the model *cannot* emit keys or
  * enum values outside the contract instead of merely being asked not to.
  * Grammar-constrained decoding complements [StrictActionParser]; it never
- * replaces it — bounds sanity, expiry and confidence are still checked after
+ * replaces it — identity, expiry and confidence are still checked after
  * generation, because a grammar cannot express them.
  *
  * Keep the key set and enum values in sync with core-common's ActionContract.
@@ -26,22 +26,20 @@ object GbnfGrammar {
           "\"screen_hash_before\"" ws ":" ws integer ws "," ws
           "\"expected_postcondition\"" ws ":" ws string ws "," ws
           "\"gesture\"" ws ":" ws gesture ws "," ws
-          "\"target_bounds\"" ws ":" ws bounds ws "," ws
+          "\"target_identity\"" ws ":" ws identity ws "," ws
           "\"source\"" ws ":" ws source ws "," ws
           "\"confidence\"" ws ":" ws confidence ws "," ws
-          "\"verified_pre_bounds\"" ws ":" ws boolean
+          "\"verified_identity\"" ws ":" ws boolean
           ws "}"
 
-        gesture ::= "\"tap\"" | "\"long_press\"" | "\"swipe_up\"" | "\"swipe_down\""
-                  | "\"back\"" | "\"home\""
+        gesture ::= "\"tap\"" | "\"long_press\"" | "\"scroll_down\""
+                  | "\"scroll_up\"" | "\"back\"" | "\"home\""
+                  | "\"recents\""
 
         source ::= "\"reflex\"" | "\"local_llm\"" | "\"cloud_swarm\"" | "\"user\""
 
-        bounds ::= "{" ws
-          "\"left\"" ws ":" ws integer ws "," ws
-          "\"top\"" ws ":" ws integer ws "," ws
-          "\"right\"" ws ":" ws integer ws "," ws
-          "\"bottom\"" ws ":" ws integer
+        identity ::= "{" ws
+          "\"text\"" ws ":" ws string
           ws "}"
 
         confidence ::= "0" ("." [0-9]+)? | "1" ("." "0"+)?

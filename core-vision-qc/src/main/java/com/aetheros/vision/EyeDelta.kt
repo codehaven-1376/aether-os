@@ -1,5 +1,7 @@
 package com.aetheros.vision
 
+import com.aetheros.common.Lane
+import com.aetheros.common.WorkerMesh
 import kotlin.math.abs
 
 /** What changed between two eye frames. */
@@ -26,9 +28,52 @@ object EyeDelta {
 
     const val MOVED_THRESHOLD_PX = 24
 
-    fun diff(before: EyeFrame, after: EyeFrame): EyeDeltaResult {
-        val beforeByText = before.elements.groupBy { normalize(it.text) }
-        val afterByText = after.elements.groupBy { normalize(it.text) }
+    fun diff(before: EyeFrame, after: EyeFrame): EyeDeltaResult =
+        diffGrouped(
+            before.elements.groupBy { normalize(it.text) },
+            after.elements.groupBy { normalize(it.text) },
+        )
+
+    /**
+     * Same delta, normalise+group fanned out over the worker mesh in
+     * position shards. Shard maps merge in shard order, preserving
+     * within-group element order, so the result is identical to
+     * [diff] at lacs of elements.
+     */
+    suspend fun diffParallel(
+        before: EyeFrame,
+        after: EyeFrame,
+        mesh: WorkerMesh,
+        lane: Lane = Lane.HIGH,
+    ): EyeDeltaResult = diffGrouped(
+        groupParallel(before.elements, mesh, lane),
+        groupParallel(after.elements, mesh, lane),
+    )
+
+    private suspend fun groupParallel(
+        elements: List<EyeElement>,
+        mesh: WorkerMesh,
+        lane: Lane,
+    ): Map<String, List<EyeElement>> {
+        if (elements.isEmpty()) return emptyMap()
+        val shardSize = maxOf(1, elements.size / (mesh.parallelism * 4))
+        val shards = elements.chunked(shardSize)
+        val partials = mesh.mapParallel(shards, lane) { shard ->
+            shard.groupBy { normalize(it.text) }
+        }
+        val merged = LinkedHashMap<String, MutableList<EyeElement>>()
+        for (partial in partials) {
+            for ((text, group) in partial) {
+                merged.getOrPut(text) { ArrayList() }.addAll(group)
+            }
+        }
+        return merged
+    }
+
+    private fun diffGrouped(
+        beforeByText: Map<String, List<EyeElement>>,
+        afterByText: Map<String, List<EyeElement>>,
+    ): EyeDeltaResult {
 
         val appeared = ArrayList<EyeElement>()
         val disappeared = ArrayList<EyeElement>()
